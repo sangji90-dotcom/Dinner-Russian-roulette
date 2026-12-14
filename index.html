@@ -1,0 +1,479 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>오늘 저녁 뭐 먹지? 🍽️</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,"Malgun Gothic",sans-serif;background:#fff7ed;color:#431407}
+main{max-width:650px;margin:auto;padding:20px}
+h1{text-align:center;font-size:28px}
+h2{font-size:20px}
+.subtitle{text-align:center;color:#9a3412}
+.card{background:white;border-radius:20px;padding:20px;margin:18px 0;box-shadow:0 4px 18px #9a341218}
+.wheelbox{position:relative;max-width:360px;margin:20px auto}
+canvas{width:100%;display:block}
+.pointer{position:absolute;top:-15px;left:50%;transform:translateX(-50%);font-size:32px;color:#be123c}
+button,a.btn{border:0;border-radius:10px;padding:12px 15px;cursor:pointer;font-weight:bold;font-size:15px;text-decoration:none;display:inline-block;text-align:center}
+button:disabled{opacity:.5;cursor:not-allowed}
+.primary{background:#ea580c;color:white}
+.secondary{background:#ffedd5;color:#9a3412}
+.danger{background:#ffe4e6;color:#be123c}
+.green{background:#dcfce7;color:#166534}
+.full{width:100%}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
+input{padding:12px;border:1px solid #fdba74;border-radius:10px;font-size:16px;min-width:0;flex:1}
+label{display:block;margin:12px 0 5px;font-weight:bold}
+.result{text-align:center;font-size:23px;font-weight:bold;color:#ea580c;padding:15px}
+.chip{display:inline-flex;align-items:center;gap:8px;background:#fff7ed;border-radius:20px;padding:7px 10px;margin:4px}
+.chip button{padding:4px 8px;font-size:12px}
+.history{padding-left:25px}
+.history li{padding:6px}
+.small{font-size:13px;color:#78716c}
+#fireworks{position:fixed;inset:0;pointer-events:none;overflow:hidden;z-index:10}
+.spark{position:absolute;width:7px;height:7px;border-radius:50%;animation:burst 1.2s ease-out forwards}
+@keyframes burst{
+0%{opacity:1;transform:translate(0,0) scale(1)}
+100%{opacity:0;transform:translate(var(--x),var(--y)) scale(.2)}
+}
+button:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid #2563eb;outline-offset:2px}
+@media(max-width:420px){main{padding:12px}.card{padding:15px}h1{font-size:24px}}
+</style>
+</head>
+<body>
+<div id="fireworks"></div>
+<main>
+<h1>🍽️ 오늘 저녁 뭐 먹지?</h1>
+<p class="subtitle">고민은 그만! 룰렛으로 저녁 메뉴 결정!</p>
+
+<section class="card">
+<div class="wheelbox">
+<div class="pointer">▼</div>
+<canvas id="wheel" width="600" height="600"></canvas>
+</div>
+<button id="spin" class="primary full">🎯 룰렛 돌리기!</button>
+<div class="row">
+<button id="sound" class="secondary">🔊 소리 켜짐</button>
+</div>
+<div id="result" class="result" aria-live="polite">
+오늘의 메뉴를 뽑아보세요!
+</div>
+<div id="maps" class="row" style="display:none">
+<a id="naver" class="btn green" target="_blank" rel="noopener noreferrer">📍 네이버 지도</a>
+<a id="google" class="btn secondary" target="_blank" rel="noopener noreferrer">🗺️ 구글 지도</a>
+</div>
+</section>
+
+<section class="card">
+<h2>💰 1/N 더치페이 계산기</h2>
+<label for="total">총 식사 금액 (원)</label>
+<input id="total" type="number" min="0" step="1" placeholder="예: 50000">
+<label for="people">식사 인원 (명)</label>
+<input id="people" type="number" min="1" step="1" value="2">
+<div id="payment" class="result" aria-live="polite">금액을 입력하세요.</div>
+<p id="paymentDetail" class="small"></p>
+<button id="copy" class="secondary full">📋 정산 내용 복사</button>
+<p id="copyStatus" class="small" aria-live="polite"></p>
+</section>
+
+<section class="card">
+<h2>🚫 이건 싫어!</h2>
+<p class="small">어제 먹은 음식이나 먹기 싫은 메뉴를 제외하세요.</p>
+<div id="menuList"></div>
+<h3>제외된 메뉴</h3>
+<div id="excludedList"></div>
+</section>
+
+<section class="card">
+<h2>➕ 메뉴 추가</h2>
+<form id="addForm" class="row">
+<input id="newMenu" maxlength="24" placeholder="예: 마라탕" aria-label="추가할 메뉴">
+<button class="primary" type="submit">추가</button>
+</form>
+<p id="menuMessage" class="small" aria-live="polite"></p>
+<button id="reset" class="secondary">기본 메뉴로 초기화</button>
+</section>
+
+<section class="card">
+<h2>📋 최근 당첨 결과 5개</h2>
+<ol id="history" class="history"></ol>
+<button id="clearHistory" class="secondary">기록 삭제</button>
+</section>
+
+<p class="small" style="text-align:center">
+광주광역시 맛집 검색 · 메뉴 선택 · 더치페이까지 한 번에!
+</p>
+</main>
+
+<script>
+(() => {
+"use strict";
+
+const $ = id => document.getElementById(id);
+const defaults = [
+"삼겹살","치킨","피자","김치찌개",
+"초밥","파스타","떡볶이","햄버거"
+];
+const colors = [
+"#fb923c","#fda4af","#facc15","#86efac",
+"#93c5fd","#c4b5fd","#fdba74","#67e8f9"
+];
+
+function load(key, fallback) {
+try {
+const value = JSON.parse(localStorage.getItem(key));
+return Array.isArray(value) ? value : fallback;
+} catch {
+return fallback;
+}
+}
+
+let menus = load("dinnerMenus", defaults);
+menus = [...new Set(menus.filter(
+x => typeof x === "string" && x.trim() && x.length <= 24
+))].slice(0,20);
+if (!menus.length) menus = [...defaults];
+
+let excluded = load("dinnerExcluded", [])
+.filter(x => menus.includes(x));
+let history = load("dinnerHistory", [])
+.filter(x => typeof x === "string").slice(0,5);
+
+let rotation = 0;
+let spinning = false;
+let soundOn = true;
+let audioCtx = null;
+let lastWinner = "";
+
+const canvas = $("wheel");
+const ctx = canvas.getContext("2d");
+
+function activeMenus() {
+return menus.filter(x => !excluded.includes(x));
+}
+
+function save() {
+try {
+localStorage.setItem("dinnerMenus",JSON.stringify(menus));
+localStorage.setItem("dinnerExcluded",JSON.stringify(excluded));
+localStorage.setItem("dinnerHistory",JSON.stringify(history));
+} catch {}
+}
+
+function draw() {
+const items = activeMenus();
+const n = items.length;
+ctx.clearRect(0,0,600,600);
+ctx.save();
+ctx.translate(300,300);
+ctx.rotate(rotation);
+
+if (!n) {
+ctx.beginPath();
+ctx.arc(0,0,280,0,Math.PI*2);
+ctx.fillStyle="#d6d3d1";
+ctx.fill();
+ctx.fillStyle="#292524";
+ctx.font="bold 26px sans-serif";
+ctx.textAlign="center";
+ctx.fillText("메뉴를 복구하세요",0,10);
+ctx.restore();
+return;
+}
+
+items.forEach((name,i) => {
+const start = -Math.PI/2+i*2*Math.PI/n;
+const end = start+2*Math.PI/n;
+
+ctx.beginPath();
+ctx.moveTo(0,0);
+ctx.arc(0,0,280,start,end);
+ctx.closePath();
+ctx.fillStyle=colors[i%colors.length];
+ctx.fill();
+ctx.strokeStyle="white";
+ctx.lineWidth=3;
+ctx.stroke();
+
+ctx.save();
+ctx.rotate((start+end)/2);
+ctx.translate(175,0);
+ctx.rotate(Math.PI/2);
+ctx.fillStyle="#292524";
+ctx.font=`bold ${n>12?15:n>8?19:24}px sans-serif`;
+ctx.textAlign="center";
+ctx.textBaseline="middle";
+ctx.fillText(name.length>8?name.slice(0,7)+"…":name,0,0,110);
+ctx.restore();
+});
+
+ctx.beginPath();
+ctx.arc(0,0,35,0,Math.PI*2);
+ctx.fillStyle="white";
+ctx.fill();
+ctx.fillStyle="#ea580c";
+ctx.font="bold 23px sans-serif";
+ctx.textAlign="center";
+ctx.textBaseline="middle";
+ctx.fillText("GO",0,0);
+ctx.restore();
+}
+
+function renderMenus() {
+$("menuList").replaceChildren();
+$("excludedList").replaceChildren();
+
+menus.forEach(name => {
+const isExcluded = excluded.includes(name);
+const chip = document.createElement("span");
+chip.className="chip";
+const text = document.createElement("span");
+text.textContent=name;
+
+const btn=document.createElement("button");
+btn.type="button";
+btn.className=isExcluded?"green":"danger";
+btn.textContent=isExcluded?"복구":"이건 싫어";
+btn.disabled=spinning;
+btn.addEventListener("click",()=>{
+if(spinning)return;
+if(isExcluded) excluded=excluded.filter(x=>x!==name);
+else excluded.push(name);
+save();
+renderMenus();
+draw();
+});
+
+chip.append(text,btn);
+$(isExcluded?"excludedList":"menuList").append(chip);
+});
+
+$("spin").disabled=spinning||activeMenus().length===0;
+}
+
+function renderHistory() {
+$("history").replaceChildren();
+history.forEach(name=>{
+const li=document.createElement("li");
+li.textContent=name;
+$("history").append(li);
+});
+if(!history.length){
+const li=document.createElement("li");
+li.textContent="아직 당첨 기록이 없습니다.";
+$("history").append(li);
+}
+}
+
+function getAudio() {
+if(!soundOn)return null;
+try {
+audioCtx ||= new (window.AudioContext||window.webkitAudioContext)();
+if(audioCtx.state==="suspended")audioCtx.resume();
+return audioCtx;
+} catch {return null;}
+}
+
+function tone(freq,start,duration,volume=.07) {
+const ac=getAudio();
+if(!ac)return;
+const osc=ac.createOscillator();
+const gain=ac.createGain();
+osc.type="sine";
+osc.frequency.setValueAtTime(freq,ac.currentTime+start);
+gain.gain.setValueAtTime(volume,ac.currentTime+start);
+gain.gain.exponentialRampToValueAtTime(
+0.001,ac.currentTime+start+duration
+);
+osc.connect(gain);
+gain.connect(ac.destination);
+osc.start(ac.currentTime+start);
+osc.stop(ac.currentTime+start+duration);
+}
+
+function rollingSound() {
+for(let i=0;i<8;i++){
+tone([660,880,990,880][i%4],i*.075,.07,.035);
+}
+}
+
+function winningSound() {
+tone(784,0,.22);
+tone(1046,.24,.45);
+}
+
+function fireworks() {
+const box=$("fireworks");
+box.replaceChildren();
+const palette=["#facc15","#fb7185","#38bdf8","#a78bfa","#4ade80"];
+for(let burst=0;burst<5;burst++){
+const cx=20+Math.random()*60;
+const cy=15+Math.random()*50;
+for(let i=0;i<24;i++){
+const angle=Math.PI*2*i/24;
+const distance=45+Math.random()*100;
+const spark=document.createElement("span");
+spark.className="spark";
+spark.style.left=cx+"%";
+spark.style.top=cy+"%";
+spark.style.background=palette[i%palette.length];
+spark.style.setProperty("--x",Math.cos(angle)*distance+"px");
+spark.style.setProperty("--y",Math.sin(angle)*distance+"px");
+box.append(spark);
+}
+}
+setTimeout(()=>box.replaceChildren(),1400);
+}
+
+function showMaps(food) {
+const query="광주광역시 "+food+" 맛집";
+$("naver").href="https://map.naver.com/p/search/"+encodeURIComponent(query);
+$("google").href="https://www.google.com/maps/search/?api=1&query="+encodeURIComponent(query);
+$("maps").style.display="flex";
+}
+
+$("spin").addEventListener("click",()=>{
+const items=activeMenus();
+if(spinning||!items.length)return;
+
+spinning=true;
+$("spin").disabled=true;
+renderMenus();
+$("result").textContent="🎡 룰렛 회전 중...";
+$("maps").style.display="none";
+
+const winner=Math.floor(Math.random()*items.length);
+const step=2*Math.PI/items.length;
+const target=(2*Math.PI-(winner+.5)*step)%(2*Math.PI);
+const current=((rotation%(2*Math.PI))+2*Math.PI)%(2*Math.PI);
+const delta=((target-current+2*Math.PI)%(2*Math.PI))+Math.PI*2*6;
+const start=rotation;
+const begin=performance.now();
+const duration=4000;
+let lastTick=-1;
+
+function frame(now){
+const t=Math.min(1,(now-begin)/duration);
+const eased=1-Math.pow(1-t,4);
+rotation=start+delta*eased;
+draw();
+
+const tick=Math.floor(t*22);
+if(tick!==lastTick){
+lastTick=tick;
+rollingSound();
+}
+
+if(t<1){
+requestAnimationFrame(frame);
+}else{
+rotation=target;
+draw();
+lastWinner=items[winner];
+$("result").textContent="🎉 오늘 저녁은 "+lastWinner+"!";
+history.unshift(lastWinner);
+history=history.slice(0,5);
+save();
+renderHistory();
+showMaps(lastWinner);
+winningSound();
+fireworks();
+spinning=false;
+renderMenus();
+}
+}
+requestAnimationFrame(frame);
+});
+
+$("sound").addEventListener("click",()=>{
+soundOn=!soundOn;
+$("sound").textContent=soundOn?"🔊 소리 켜짐":"🔇 소리 꺼짐";
+if(soundOn)getAudio();
+});
+
+$("addForm").addEventListener("submit",e=>{
+e.preventDefault();
+if(spinning)return;
+const input=$("newMenu");
+const name=input.value.trim();
+const message=$("menuMessage");
+
+if(!name){message.textContent="메뉴 이름을 입력하세요.";return;}
+if(menus.includes(name)){message.textContent="이미 등록된 메뉴입니다.";return;}
+if(menus.length>=20){message.textContent="최대 20개까지 등록할 수 있습니다.";return;}
+
+menus.push(name);
+input.value="";
+message.textContent="메뉴가 추가되었습니다.";
+save();
+renderMenus();
+draw();
+});
+
+$("reset").addEventListener("click",()=>{
+if(spinning)return;
+menus=[...defaults];
+excluded=[];
+rotation=0;
+save();
+renderMenus();
+draw();
+});
+
+$("clearHistory").addEventListener("click",()=>{
+history=[];
+save();
+renderHistory();
+});
+
+function calculate() {
+const totalInput=$("total").value.trim();
+const peopleInput=$("people").value.trim();
+const total=Number(totalInput);
+const people=Number(peopleInput);
+
+if(!totalInput||!peopleInput||
+!Number.isSafeInteger(total)||total<0||total>1e12||
+!Number.isSafeInteger(people)||people<1||people>10000){
+$("payment").textContent="금액과 인원을 확인하세요.";
+$("paymentDetail").textContent="금액은 0~1조 원, 인원은 1~10,000명까지 입력 가능합니다.";
+return "";
+}
+
+const base=Math.floor(total/people);
+const extra=total%people;
+const won=n=>n.toLocaleString("ko-KR")+"원";
+
+$("payment").textContent="1인당 "+won(base)+(extra?"부터":"");
+
+const detail=extra
+?`${extra}명은 ${won(base+1)}, ${people-extra}명은 ${won(base)}`
+:`${people}명이 각각 ${won(base)}`;
+
+$("paymentDetail").textContent=detail;
+return `총액: ${won(total)}\n인원: ${people}명\n${detail}`;
+}
+
+$("total").addEventListener("input",calculate);
+$("people").addEventListener("input",calculate);
+
+$("copy").addEventListener("click",async()=>{
+const text=calculate();
+if(!text)return;
+try{
+await navigator.clipboard.writeText(text);
+$("copyStatus").textContent="정산 내용을 복사했습니다!";
+}catch{
+$("copyStatus").textContent="복사가 제한된 환경입니다. 화면의 정산 내용을 직접 복사하세요.";
+}
+});
+
+renderMenus();
+renderHistory();
+draw();
+calculate();
+})();
+</script>
+</body>
+</html>
